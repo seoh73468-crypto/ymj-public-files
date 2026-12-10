@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>YMJ PUBLIC FILES</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0c1220;color:#eef3ff;font-family:Arial,sans-serif}
+header{text-align:center;padding:45px 15px;background:#17243b}
+h1{color:#76aaff;font-size:32px}
+main{max-width:760px;margin:30px auto;padding:16px}
+.panel{background:#19253a;padding:22px;border-radius:16px;margin-bottom:18px}
+input,button{width:100%;padding:14px;border:0;border-radius:9px;margin:7px 0}
+button{background:#3978dc;color:white;font-weight:bold}
+.file{padding:13px;border-bottom:1px solid #35445d}
+a{color:#8ebcff}
+small{color:#aab8ce}
+</style>
+</head>
+<body>
+<header>
+<h1>YMJ PUBLIC FILES</h1>
+<p>Public File Sharing Platform</p>
+</header>
+<main>
+<section class="panel">
+<h2>파일 업로드</h2>
+<input type="file" id="file">
+<button onclick="upload()">업로드</button>
+<small id="status">공개 자료실에 파일을 공유하세요.</small>
+</section>
+<section class="panel">
+<h2>공개 파일 목록</h2>
+<div id="files">불러오는 중...</div>
+</section>
+</main>
+<script>
+async function load(){
+ const r=await fetch('/api/files');
+ const d=await r.json();
+ document.getElementById('files').innerHTML=d.files.map(f=>
+ `<div class="file">📄 ${escapeHTML(f.name)}<br><small>${f.size} bytes</small><br><a href="/api/download/${encodeURIComponent(f.key)}">다운로드</a></div>`
+ ).join('')||'등록된 파일이 없습니다.';
+}
+function escapeHTML(s){
+ return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+async function upload(){
+ const f=document.getElementById('file').files[0];
+ if(!f)return alert('파일을 선택하세요.');
+ if(f.size>10*1024*1024)return alert('최대 10MB까지 업로드할 수 있습니다.');
+ const s=document.getElementById('status');
+ s.textContent='업로드 중...';
+ const r=await fetch('/api/upload',{method:'POST',headers:{'X-File-Name':encodeURIComponent(f.name),'Content-Type':'application/octet-stream'},body:f});
+ const d=await r.json();
+ s.textContent=d.message||d.error;
+ if(r.ok)load();
+}
+load();
+</script>
+</body>
+</html>
