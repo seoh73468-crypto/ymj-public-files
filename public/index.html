@@ -6,58 +6,149 @@
 <title>YMJ PUBLIC FILES</title>
 <style>
 *{box-sizing:border-box}
-body{margin:0;background:#0c1220;color:#eef3ff;font-family:Arial,sans-serif}
-header{text-align:center;padding:45px 15px;background:#17243b}
-h1{color:#76aaff;font-size:32px}
-main{max-width:760px;margin:30px auto;padding:16px}
-.panel{background:#19253a;padding:22px;border-radius:16px;margin-bottom:18px}
-input,button{width:100%;padding:14px;border:0;border-radius:9px;margin:7px 0}
-button{background:#3978dc;color:white;font-weight:bold}
-.file{padding:13px;border-bottom:1px solid #35445d}
-a{color:#8ebcff}
-small{color:#aab8ce}
+body{margin:0;background:#101827;color:#f4f6fa;font-family:Arial,sans-serif;padding:24px}
+main{max-width:760px;margin:50px auto}
+h1{font-size:30px}
+p{color:#aab5c5}
+.panel{background:#1b293b;padding:22px;border-radius:16px;margin:20px 0}
+button{background:#3978ed;color:white;border:0;padding:13px 20px;border-radius:9px;font-weight:bold}
+input{max-width:100%;margin:15px 0}
+li{padding:13px;border-bottom:1px solid #344258;overflow-wrap:anywhere}
+a{color:#8db8ff}
+#status{margin-top:15px;color:#a8d6ff}
+small{color:#9ba9ba}
 </style>
 </head>
 <body>
-<header>
-<h1>YMJ PUBLIC FILES</h1>
-<p>Public File Sharing Platform</p>
-</header>
 <main>
+<h1>YMJ PUBLIC FILES</h1>
+<p>공개 파일 업로드 및 다운로드 플랫폼</p>
+
 <section class="panel">
 <h2>파일 업로드</h2>
 <input type="file" id="file">
-<button onclick="upload()">업로드</button>
-<small id="status">공개 자료실에 파일을 공유하세요.</small>
+<br>
+<button id="upload">업로드</button>
+<div id="status">파일을 선택해 줘.</div>
+<small>파일당 최대 10MB</small>
 </section>
+
 <section class="panel">
 <h2>공개 파일 목록</h2>
-<div id="files">불러오는 중...</div>
+<button id="refresh">새로고침</button>
+<ul id="files"></ul>
 </section>
 </main>
-<script>
-async function load(){
- const r=await fetch('/api/files');
- const d=await r.json();
- document.getElementById('files').innerHTML=d.files.map(f=>
- `<div class="file">📄 ${escapeHTML(f.name)}<br><small>${f.size} bytes</small><br><a href="/api/download/${encodeURIComponent(f.key)}">다운로드</a></div>`
- ).join('')||'등록된 파일이 없습니다.';
+
+<script type="module">
+import { createClient } from
+'https://esm.sh/@supabase/supabase-js@2';
+
+import {
+SUPABASE_URL,
+SUPABASE_PUBLISHABLE_KEY
+} from './config.js';
+
+const supabase = createClient(
+SUPABASE_URL,
+SUPABASE_PUBLISHABLE_KEY
+);
+
+const BUCKET = 'public-files';
+const MAX_SIZE = 10 * 1024 * 1024;
+
+const status = document.getElementById('status');
+const fileInput = document.getElementById('file');
+const uploadButton = document.getElementById('upload');
+const fileList = document.getElementById('files');
+
+async function loadFiles() {
+  fileList.replaceChildren();
+  status.textContent = '파일 목록 불러오는 중...';
+
+  const { data, error } = await supabase.storage
+    .from(BUCKET)
+    .list('', {
+      limit: 100,
+      sortBy: { column: 'created_at', order: 'desc' }
+    });
+
+  if (error) {
+    status.textContent = '목록 오류: ' + error.message;
+    return;
+  }
+
+  for (const item of data || []) {
+    if (!item.id) continue;
+
+    const li = document.createElement('li');
+    const link = document.createElement('a');
+
+    link.textContent = item.name.replace(
+      /^[0-9a-f-]{36}-/i, ''
+    );
+
+    link.href = supabase.storage
+      .from(BUCKET)
+      .getPublicUrl(item.name, { download: true })
+      .data.publicUrl;
+
+    link.target = '_blank';
+    link.rel = 'noopener noreferrer';
+
+    li.appendChild(link);
+    fileList.appendChild(li);
+  }
+
+  status.textContent = `파일 ${fileList.children.length}개`;
 }
-function escapeHTML(s){
- return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-async function upload(){
- const f=document.getElementById('file').files[0];
- if(!f)return alert('파일을 선택하세요.');
- if(f.size>10*1024*1024)return alert('최대 10MB까지 업로드할 수 있습니다.');
- const s=document.getElementById('status');
- s.textContent='업로드 중...';
- const r=await fetch('/api/upload',{method:'POST',headers:{'X-File-Name':encodeURIComponent(f.name),'Content-Type':'application/octet-stream'},body:f});
- const d=await r.json();
- s.textContent=d.message||d.error;
- if(r.ok)load();
-}
-load();
+
+uploadButton.addEventListener('click', async () => {
+  const file = fileInput.files[0];
+
+  if (!file) {
+    status.textContent = '파일을 먼저 선택해 줘.';
+    return;
+  }
+
+  if (file.size > MAX_SIZE) {
+    status.textContent = '10MB 이하 파일만 업로드할 수 있어.';
+    return;
+  }
+
+  uploadButton.disabled = true;
+  status.textContent = '업로드 중...';
+
+  const safeName = file.name
+    .normalize('NFKC')
+    .replace(/[^\p{L}\p{N}._-]/gu, '_')
+    .slice(0, 100) || 'file';
+
+  const path = crypto.randomUUID() + '-' + safeName;
+
+  const { error } = await supabase.storage
+    .from(BUCKET)
+    .upload(path, file, {
+      upsert: false,
+      contentType: file.type || 'application/octet-stream'
+    });
+
+  uploadButton.disabled = false;
+
+  if (error) {
+    status.textContent = '업로드 실패: ' + error.message;
+    return;
+  }
+
+  status.textContent = '업로드 완료!';
+  fileInput.value = '';
+  await loadFiles();
+});
+
+document.getElementById('refresh')
+  .addEventListener('click', loadFiles);
+
+loadFiles();
 </script>
 </body>
 </html>
